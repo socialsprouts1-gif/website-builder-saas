@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { CREDIT_COST, FREE_CREDITS } from '@/lib/env';
 import { FEATURES, FREE_CREDITS_NOTE, paidPlans, priceLabel } from '@/lib/plans';
+import type { ExhaustedRoute } from '@/lib/credits';
+import { cn } from '@/components/ui/cn';
 
 /**
  * The moment the free credits run out.
@@ -73,7 +75,20 @@ export async function postJson<T = Record<string, unknown>>(
  */
 const QUIET = ['/app/new', '/app/project', '/app/studio'];
 
-export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
+export function UpgradeDialog({
+  blocked = false,
+  route = 'upgrade',
+}: {
+  blocked?: boolean;
+  /**
+   * Which way out to put first.
+   *
+   * 'upgrade' sells the next plan up. 'credits' is for somebody already on the
+   * top one, who has simply had a busy month: selling them the plan they are
+   * on would be the oldest insult in this dialog's history.
+   */
+  route?: ExhaustedRoute;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -117,6 +132,10 @@ export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
 
   if (!open) return null;
 
+  // Somebody on the top plan has nothing to upgrade to, so the plan cards are
+  // noise and the top-up is the whole offer.
+  const topUp = route === 'credits';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
@@ -136,10 +155,14 @@ export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
               Premium" — and a header reading "Free credits used" above it would
               be telling somebody the wrong reason they were stopped. */}
           <p className="text-[13px] uppercase tracking-[0.16em] text-accent">
-            {message ? 'On a paid plan' : 'Free credits used'}
+            {message ? 'On a paid plan' : topUp ? 'This month’s credits' : 'Free credits used'}
           </p>
           <h2 id="upgrade-title" className="mt-1.5 font-display text-[23px] leading-tight text-ink-primary">
-            {message ? 'Upgrade to build this' : 'Choose a plan to keep building'}
+            {message
+              ? 'Upgrade to build this'
+              : topUp
+                ? 'Add credits to keep building'
+                : 'Choose a plan to keep building'}
           </h2>
           <p className="mt-2 text-[15px] leading-relaxed text-ink-secondary">
             {message ??
@@ -151,8 +174,14 @@ export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
             catalogue, so the dialog can never offer a price the checkout does
             not charge. Monthly here: choosing a year is a decision for a page
             with room to explain it. */}
-        <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto px-6 py-5 sm:grid-cols-2">
-          {paidPlans('monthly').map((plan) => (
+        <div
+          className={cn(
+            'grid min-h-0 flex-1 gap-3 overflow-y-auto px-6 py-5',
+            topUp ? '' : 'sm:grid-cols-2',
+          )}
+        >
+          {topUp ? <TopUpNote /> : null}
+          {topUp ? null : paidPlans('monthly').map((plan) => (
             <div key={plan.key} className="rounded-card border border-hairline p-4">
               <p className="font-display text-[18.5px] text-ink-primary">{plan.name}</p>
               <p className="mt-0.5 font-display text-[22px] leading-none text-ink-primary">
@@ -175,8 +204,16 @@ export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-6 py-4">
           <Button onClick={() => { close(); router.push('/app/settings/billing'); }}>
-            See the plans
+            {topUp ? 'Add credits' : 'See the plans'}
           </Button>
+          {topUp ? null : (
+            <Button
+              variant="secondary"
+              onClick={() => { close(); router.push('/app/settings/billing#credits'); }}
+            >
+              Add credits instead
+            </Button>
+          )}
           <Button variant="secondary" onClick={close}>
             Not now
           </Button>
@@ -189,6 +226,29 @@ export function UpgradeDialog({ blocked = false }: { blocked?: boolean }) {
           </Link>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What a top-up is, for somebody on the top plan who has had a busy month.
+ *
+ * Deliberately plain about how it works today: credits are added by hand, by
+ * asking. Dressing that up as a purchase would be selling a button that does
+ * not charge anybody.
+ */
+function TopUpNote() {
+  return (
+    <div className="rounded-card border border-hairline p-4">
+      <p className="text-[15px] leading-relaxed text-ink-secondary">
+        Your plan&rsquo;s credits for this month are spent. Everything you have built stays live,
+        published and exportable — only new model work is paused, and the allowance refreshes on
+        its own when the month turns over.
+      </p>
+      <p className="mt-3 text-[15px] leading-relaxed text-ink-secondary">
+        To carry on now, ask for a top-up on the billing screen and it is added to this account.
+        Or add your own OpenAI key, which is never counted against anything.
+      </p>
     </div>
   );
 }

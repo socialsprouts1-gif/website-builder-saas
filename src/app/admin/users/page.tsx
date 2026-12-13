@@ -1,7 +1,9 @@
 import { SectionHeader } from '@/components/ui/Card';
 import { UserTable } from '@/components/admin/UserTable';
 import { requireAdmin } from '@/lib/auth';
-import { adminStats, listUsers } from '@/lib/admin';
+import { adminStats, listUsers, pendingCreditRequests } from '@/lib/admin';
+import { CreditRequests } from '@/components/admin/CreditRequests';
+import { resolveCreditRequestAction } from './actions';
 import { FREE_CREDITS } from '@/lib/env';
 
 export const metadata = { title: 'Users' };
@@ -9,7 +11,11 @@ export const dynamic = 'force-dynamic';
 
 export default async function AdminUsersPage() {
   const admin = await requireAdmin();
-  const [users, stats] = await Promise.all([listUsers(), adminStats()]);
+  const [users, stats, requests] = await Promise.all([
+    listUsers(),
+    adminStats(),
+    pendingCreditRequests(),
+  ]);
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8 sm:px-6 sm:py-10">
@@ -19,6 +25,10 @@ export default async function AdminUsersPage() {
           stats.projects === 1 ? '' : 's'
         }. New signups get ${FREE_CREDITS} free credits, once.`}
       />
+
+      {/* Above the table: somebody asking for credits is the one thing on
+          this screen that is waiting on an answer. */}
+      <CreditRequests requests={requests} onResolve={resolveCreditRequestAction} />
 
       <UserTable users={users} currentUserId={admin.id} />
 

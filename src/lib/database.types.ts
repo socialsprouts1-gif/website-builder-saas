@@ -106,6 +106,18 @@ export type ChatMessageRow = {
   created_at: string;
 }
 
+/** Somebody asking for more credits than their plan's month allows. */
+export type CreditRequestRow = {
+  id: string;
+  user_id: string;
+  credits: number;
+  note: string | null;
+  status: 'pending' | 'granted' | 'declined';
+  resolved_at: string | null;
+  resolved_by: string | null;
+  created_at: string;
+};
+
 /** One hostname that answers with a published site. */
 export type CustomDomainRow = {
   id: string;
@@ -451,6 +463,7 @@ export type Database = {
       project_versions: Table<ProjectVersionRow>;
       generation_jobs: Table<GenerationJobRow>;
       chat_messages: Table<ChatMessageRow>;
+      credit_requests: Table<CreditRequestRow>;
       custom_domains: Table<CustomDomainRow>;
       chatbots: Table<ChatbotRow>;
       chatbot_documents: Table<ChatbotDocumentRow>;

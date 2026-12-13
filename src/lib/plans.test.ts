@@ -7,6 +7,7 @@ import {
   FREE_PLAN,
   PLANS,
   availableFeatures,
+  creditsForSpend,
   INR_PER_USD,
   formatInr,
   formatUsd,
@@ -74,24 +75,63 @@ describe('the catalogue', () => {
   });
 
   /**
-   * The ceiling is a safety rail, not a product. It has to sit far enough above
-   * what anybody will actually do that nobody meets it by working normally —
-   * otherwise it is a meter, which is the thing the cards stopped advertising.
+   * The allowance is money now, not a safety rail.
+   *
+   * It used to be set where nobody would meet it, which made it unbounded in
+   * practice: a fixed price carrying an open-ended model bill. Each plan now
+   * says what it will spend, and the credit count is worked out from that —
+   * never written by hand, because a count that drifts from the rupee figure
+   * is a plan quietly costing more than it says.
    */
-  it('sets a ceiling nobody will meet by working', () => {
-    for (const plan of paidPlans('monthly')) {
-      const sites = plan.monthlyCredits / CREDIT_COST.generation;
-      expect(sites, `${plan.name} sites a month`).toBeGreaterThanOrEqual(100);
+  it('derives every allowance from the money the plan will spend', () => {
+    for (const plan of paidPlans('monthly').concat(paidPlans('yearly'))) {
+      expect(plan.monthlyCredits, plan.name).toBe(creditsForSpend(plan.spendCapPaise));
     }
   });
 
-  it('never advertises a quantity on a paid plan', () => {
-    for (const plan of paidPlans('monthly').concat(paidPlans('yearly'))) {
-      for (const line of [...plan.highlights, plan.note]) {
-        expect(line, line).not.toMatch(/\d/);
-        expect(line.toLowerCase(), line).not.toContain('credit');
-      }
+  /** The figure that was asked for, in the plan it was asked for. */
+  it('caps Professional at ₹100 of credits a month', () => {
+    expect(planFor('pro', 'monthly')!.spendCapPaise).toBe(10_000);
+    expect(planFor('pro', 'yearly')!.spendCapPaise).toBe(10_000);
+  });
+
+  it('gives Premium a larger cap, in the same proportion to its price', () => {
+    const pro = planFor('pro', 'monthly')!;
+    const premium = planFor('premium', 'monthly')!;
+    expect(premium.spendCapPaise).toBeGreaterThan(pro.spendCapPaise);
+    expect(premium.spendCapPaise / premium.pricePaise).toBeCloseTo(
+      pro.spendCapPaise / pro.pricePaise,
+      5,
+    );
+  });
+
+  /** A cap that does not buy several whole websites is an insult, not a plan. */
+  it('buys enough whole websites to be worth paying for', () => {
+    for (const plan of paidPlans('monthly')) {
+      const sites = plan.monthlyCredits / CREDIT_COST.generation;
+      expect(sites, `${plan.name} sites a month`).toBeGreaterThanOrEqual(5);
     }
+  });
+
+  it('gives the free tier no monthly spend at all', () => {
+    const free = PLANS.find((plan) => plan.tier === 'free')!;
+    expect(free.spendCapPaise).toBe(0);
+    expect(free.monthlyCredits).toBe(0);
+  });
+
+  /**
+   * The cards used to promise "no ceiling on projects or pages", which stopped
+   * being true the moment there was one. What is uncapped — projects, pages,
+   * publishing, everything already built — is still said plainly; what is
+   * counted is said as a number of websites, because nobody buys a credit.
+   */
+  it('says what the allowance is instead of promising there is none', () => {
+    for (const plan of paidPlans('monthly').concat(paidPlans('yearly'))) {
+      const lines = [...plan.highlights, plan.note].join(' ').toLowerCase();
+      expect(lines, plan.name).not.toContain('no ceiling');
+      expect(lines, plan.name).not.toContain('as much as');
+    }
+    expect(planFor('pro', 'monthly')!.highlights.join(' ')).toMatch(/\d+ new websites a month/);
   });
 });
 

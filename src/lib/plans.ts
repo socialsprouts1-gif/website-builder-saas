@@ -46,13 +46,20 @@ export interface Plan {
   /**
    * The ceiling for a month, not a day.
    *
-   * Never shown. It exists so one runaway account cannot outspend its own
-   * subscription on the shared key, and it is set high enough that a small
-   * business will not meet it — which is why printing it on a card was the
-   * wrong idea: a number nobody will reach reads as a limit rather than as the
-   * absence of one.
+   * Derived from `spendCapPaise`, never written by hand: the plan's promise is
+   * in rupees, and a credit count that drifts from it is a plan quietly
+   * costing more or less than it says.
    */
   monthlyCredits: number;
+  /**
+   * What this plan will spend on the shared key in a month, in paise.
+   *
+   * Zero on free, which has a one-time grant instead. This is the number the
+   * owner is shown when they reach it, because "you have used the ₹100 of
+   * credits in your plan" is a sentence somebody can act on and "you are out
+   * of credits" is not.
+   */
+  spendCapPaise: number;
   /** The environment variable holding this plan's Razorpay plan id. */
   envVar: string | null;
   /**
@@ -97,17 +104,41 @@ const PRO_FEATURES: Feature[] = ['custom_domain', 'gst_invoices'];
 const PREMIUM_FEATURES: Feature[] = [...PRO_FEATURES, 'google_import', 'three_d'];
 
 /**
- * A month's ceiling, not a day's, and not something anybody is shown.
+ * What one credit of model time costs Lumen, in paise.
  *
- * It was a daily number printed on the card — "200 credits every day" — which
- * made the plan sound like a meter running rather than a subscription. These
- * are set where a small business will never meet them: roughly two hundred
- * whole websites a month on Professional, four times that on Premium. They
- * exist so one account cannot outspend its own subscription on the shared key,
- * and for no other reason.
+ * Credits were an abstract unit with a ceiling nobody was meant to reach. They
+ * are money: a build is a plan call and a dozen section calls on a quality
+ * model, and that is a real invoice at the end of the month. Pricing the unit
+ * is what lets a plan say "this much of our money and then we ask", instead of
+ * carrying an unbounded liability behind a fixed price.
+ *
+ * ₹2 is an estimate of the token cost of one credit, not a measurement. It is
+ * the one number to change when the real figure is known — every allowance
+ * below is derived from it, and nothing else in the codebase hardcodes a
+ * credit count.
  */
-const PRO_MONTHLY_CREDITS = 1_000;
-const PREMIUM_MONTHLY_CREDITS = 4_000;
+export const CREDIT_COST_PAISE = 200;
+
+/**
+ * What a plan spends on the shared key before it stops and asks.
+ *
+ * Professional is capped at ₹100 of a ₹500 subscription. Premium keeps the
+ * same share of its own price, so the rule is one rule rather than two
+ * numbers that drift apart. An account that reaches the cap is not cut off
+ * from anything it has made — its sites stay live, published and exportable —
+ * it just cannot start new model work until it upgrades, tops up, or brings
+ * its own OpenAI key, which has never been metered at all.
+ */
+const PRO_SPEND_CAP_PAISE = 10_000;
+const PREMIUM_SPEND_CAP_PAISE = 40_000;
+
+/** A spend in paise, as the credits it buys. */
+export function creditsForSpend(paise: number): number {
+  return Math.floor(paise / CREDIT_COST_PAISE);
+}
+
+const PRO_MONTHLY_CREDITS = creditsForSpend(PRO_SPEND_CAP_PAISE);
+const PREMIUM_MONTHLY_CREDITS = creditsForSpend(PREMIUM_SPEND_CAP_PAISE);
 
 /**
  * What the cards say instead of a number.
@@ -116,14 +147,25 @@ const PREMIUM_MONTHLY_CREDITS = 4_000;
  * quantity, because the honest answer to "how many websites" is "more than you
  * are going to build".
  */
+/**
+ * What the cards say.
+ *
+ * In websites, not credits: nobody buys a credit. The figure is derived from
+ * the plan's own cap so that changing the cap changes the card, rather than
+ * leaving a promise behind that the gate no longer honours — which is what
+ * "no ceiling on projects or pages" became the moment there was a ceiling.
+ */
+const sitesPerMonth = (paise: number) => Math.floor(creditsForSpend(paise) / 5);
+
 const PRO_HIGHLIGHTS = [
-  'Build and rebuild as much as the business needs',
-  'Every feature in Free, with no ceiling on projects or pages',
-  'Change anything, any time, by saying what you want',
+  `Around ${sitesPerMonth(PRO_SPEND_CAP_PAISE)} new websites a month, and every change in between`,
+  'Unlimited projects, pages and publishing — only new model work is counted',
+  'Top up, or use your own OpenAI key, and nothing is counted at all',
 ];
 
 const PREMIUM_HIGHLIGHTS = [
   'Everything in Professional',
+  `Around ${sitesPerMonth(PREMIUM_SPEND_CAP_PAISE)} new websites a month`,
   'Whatever is built next lands here first',
 ];
 
@@ -136,6 +178,7 @@ export const PLANS: Plan[] = [
     pricePaise: 0,
     perMonthPaise: 0,
     monthlyCredits: 0,
+    spendCapPaise: 0,
     envVar: null,
     features: [],
     note: 'Ten credits, once. No card, nothing expires.',
@@ -149,6 +192,7 @@ export const PLANS: Plan[] = [
     pricePaise: PRO_MONTHLY_PAISE,
     perMonthPaise: PRO_MONTHLY_PAISE,
     monthlyCredits: PRO_MONTHLY_CREDITS,
+    spendCapPaise: PRO_SPEND_CAP_PAISE,
     envVar: 'RAZORPAY_PLAN_PRO_MONTHLY',
     introPricePaise: PRO_INTRO_PAISE,
     introEnvVar: 'RAZORPAY_OFFER_PRO_MONTHLY',
@@ -164,6 +208,7 @@ export const PLANS: Plan[] = [
     pricePaise: PRO_MONTHLY_PAISE * YEAR_IN_MONTHS,
     perMonthPaise: Math.round((PRO_MONTHLY_PAISE * YEAR_IN_MONTHS) / 12),
     monthlyCredits: PRO_MONTHLY_CREDITS,
+    spendCapPaise: PRO_SPEND_CAP_PAISE,
     envVar: 'RAZORPAY_PLAN_PRO_YEARLY',
     features: PRO_FEATURES,
     note: 'For somebody whose websites are the business. Two months free.',
@@ -177,6 +222,7 @@ export const PLANS: Plan[] = [
     pricePaise: PREMIUM_MONTHLY_PAISE,
     perMonthPaise: PREMIUM_MONTHLY_PAISE,
     monthlyCredits: PREMIUM_MONTHLY_CREDITS,
+    spendCapPaise: PREMIUM_SPEND_CAP_PAISE,
     envVar: 'RAZORPAY_PLAN_PREMIUM_MONTHLY',
     introPricePaise: PREMIUM_INTRO_PAISE,
     introEnvVar: 'RAZORPAY_OFFER_PREMIUM_MONTHLY',
@@ -192,6 +238,7 @@ export const PLANS: Plan[] = [
     pricePaise: PREMIUM_MONTHLY_PAISE * YEAR_IN_MONTHS,
     perMonthPaise: Math.round((PREMIUM_MONTHLY_PAISE * YEAR_IN_MONTHS) / 12),
     monthlyCredits: PREMIUM_MONTHLY_CREDITS,
+    spendCapPaise: PREMIUM_SPEND_CAP_PAISE,
     envVar: 'RAZORPAY_PLAN_PREMIUM_YEARLY',
     features: PREMIUM_FEATURES,
     note: 'Everything, including what is built next. Two months free.',

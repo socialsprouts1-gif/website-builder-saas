@@ -68,6 +68,8 @@ export async function rateLimitUser(
 }
 
 export const RATE_LIMITS = {
+  /** Asking for a top-up. It is a message to a person, not an API. */
+  creditRequest: { limit: 3, windowSeconds: 3600 },
   generation: { limit: 20, windowSeconds: 60 * 60 },
   chatEdit: { limit: 60, windowSeconds: 60 * 60 },
   transcription: { limit: 60, windowSeconds: 60 * 60 },

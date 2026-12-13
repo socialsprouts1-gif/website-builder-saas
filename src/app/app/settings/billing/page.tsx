@@ -1,4 +1,5 @@
 import { Card, SectionHeader } from '@/components/ui/Card';
+import { TopUpPanel } from '@/components/app/TopUpPanel';
 import { Badge } from '@/components/ui/Badge';
 import { PlanPicker } from '@/components/app/PlanPicker';
 import { requireUser } from '@/lib/auth';
@@ -16,6 +17,18 @@ export default async function BillingPage() {
   const state = await getBillingState(user.id);
 
   const supabase = await createClient();
+
+  // Whether they have already asked, so the panel says "asked for" rather than
+  // offering a button that will refuse them.
+  const { data: lastRequest } = await supabase
+    .from('credit_requests')
+    .select('status')
+    .eq('user_id', user.id)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const pendingRequest = lastRequest?.status === 'pending';
+
   const { data: invoices } = state.subscription
     ? await supabase
         .from('invoices')
@@ -70,6 +83,10 @@ export default async function BillingPage() {
           billingConfigured={state.billingConfigured}
         />
       </Card>
+
+      {/* Only once there is a plan to top up. A free account's way forward is
+          the plan itself, and offering both at once makes neither the answer. */}
+      {state.entitled ? <TopUpPanel pending={pendingRequest} /> : null}
 
       <h2 className="mb-3 mt-10 font-display text-xl text-ink-primary">Invoices</h2>
       {invoices && invoices.length > 0 ? (

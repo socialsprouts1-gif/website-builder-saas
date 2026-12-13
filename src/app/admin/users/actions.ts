@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { endTrial, grantCredits, grantTrialDays, setUserAdmin } from '@/lib/admin';
+import { endTrial, grantCredits, grantTrialDays, resolveCreditRequest, setUserAdmin } from '@/lib/admin';
 
 /**
  * Server actions for the users panel. Each delegates to a helper that calls
@@ -60,6 +60,22 @@ export async function endTrialAction(userId: string): Promise<ActionResult> {
     await endTrial(userId);
     revalidatePath('/admin/users');
     return { ok: true, message: 'Access ended.' };
+  } catch (cause) {
+    return fail(cause);
+  }
+}
+
+export async function resolveCreditRequestAction(
+  requestId: string,
+  decision: 'granted' | 'declined',
+): Promise<ActionResult> {
+  try {
+    await resolveCreditRequest(requestId, decision);
+    revalidatePath('/admin/users');
+    return {
+      ok: true,
+      message: decision === 'granted' ? 'Credits added to that account.' : 'Request declined.',
+    };
   } catch (cause) {
     return fail(cause);
   }

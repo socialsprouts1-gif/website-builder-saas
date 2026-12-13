@@ -7,6 +7,7 @@ import {
   NoKeyAvailableError,
   canAfford,
   exhaustedMessage,
+  exhaustedRoute,
   meterReading,
   needsUpgrade,
   refills,
@@ -32,6 +33,18 @@ const pro = (periodRemaining: number): CreditBalance => ({
   granted: 0,
   periodRemaining,
   periodLimit: PRO_MONTHLY,
+});
+
+const PREMIUM_MONTHLY = planFor('premium', 'monthly')!.monthlyCredits;
+
+const premium = (periodRemaining: number): CreditBalance => ({
+  tier: 'premium',
+  unlimited: false,
+  freeRemaining: 0,
+  freeTotal: FREE_CREDITS,
+  granted: 0,
+  periodRemaining,
+  periodLimit: PREMIUM_MONTHLY,
 });
 
 const admin: CreditBalance = {
@@ -71,13 +84,35 @@ describe('the free tier', () => {
   });
 
   /**
-   * The bug this exists for: a paid account that has spent today being sold
-   * the plan it is already on. Theirs comes back; there is nothing to buy.
+   * A plan's allowance is a real number now — what the subscription actually
+   * pays for — so meeting it is an ordinary thing that happens to a busy
+   * account, and it has an answer. Being stopped and told nothing is a tool
+   * that broke one afternoon.
    */
-  it('never sells the plan to somebody already on it', () => {
-    expect(needsUpgrade(pro(0), CREDIT_COST.generation)).toBe(false);
-    expect(exhaustedMessage(pro(0))).toMatch(/month/i);
-    expect(exhaustedMessage(pro(0))).not.toMatch(/upgrade/i);
+  it('offers the bigger plan to a Professional account that has spent its month', () => {
+    expect(exhaustedRoute(pro(0), CREDIT_COST.generation)).toBe('upgrade');
+    expect(needsUpgrade(pro(0), CREDIT_COST.generation)).toBe(true);
+  });
+
+  /** Nobody on the top plan is sold the plan they are already on. */
+  it('offers credits, not an upgrade, on the top plan', () => {
+    expect(exhaustedRoute(premium(0), CREDIT_COST.generation)).toBe('credits');
+    expect(needsUpgrade(premium(0), CREDIT_COST.generation)).toBe(false);
+    expect(exhaustedMessage(premium(0))).toMatch(/add credits/i);
+    expect(exhaustedMessage(premium(0))).not.toMatch(/move up a plan/i);
+  });
+
+  it('names the money, says it comes back, and says nothing is lost', () => {
+    const message = exhaustedMessage(pro(0));
+    expect(message).toContain('₹100');
+    expect(message).toMatch(/month turns over/i);
+    expect(message).toMatch(/stay live/i);
+    expect(message).toMatch(/add credits/i);
+  });
+
+  it('is not shown to an account that can still afford the call', () => {
+    expect(exhaustedRoute(pro(PRO_MONTHLY), CREDIT_COST.generation)).toBe('none');
+    expect(exhaustedRoute(admin, CREDIT_COST.generation)).toBe('none');
   });
 
   it('never tells a free account its credits come back', () => {
@@ -126,23 +161,28 @@ describe('the meter', () => {
   });
 
   /**
-   * The point of the change. A paid ceiling is set where nobody meets it, so
-   * printing "3,940 remaining" every time somebody opens the app turns a
-   * subscription into a meter running down.
+   * Hiding the number was right while the ceiling was unreachable. It is a
+   * limit somebody can actually hit now, and a limit nobody is shown is a
+   * tool that stops working one afternoon for no visible reason.
    */
-  it('shows a paid plan no number at all', () => {
+  it('shows a paid plan what is left, in money', () => {
     const reading = meterReading(pro(PRO_MONTHLY));
     expect(reading.label).toBe('Professional');
-    expect(reading.left).toBeNull();
-    expect(reading.outOf).toBeNull();
-    expect(reading.detail).toMatch(/no daily cap/i);
+    expect(reading.left).toBe(PRO_MONTHLY);
+    expect(reading.outOf).toBe(PRO_MONTHLY);
+    expect(reading.detail).toContain('₹100');
   });
 
-  it('shows the number only when somebody is genuinely close to it', () => {
+  /** Nobody has an instinct for a credit. Everybody has one for ₹100. */
+  it('counts down in rupees as it is spent', () => {
+    const half = meterReading(pro(Math.floor(PRO_MONTHLY / 2)));
+    expect(half.detail).toContain('₹50');
+  });
+
+  it('says what to do about it once it is nearly gone', () => {
     const nearly = meterReading(pro(Math.floor(PRO_MONTHLY * 0.1)));
     expect(nearly.left).toBe(Math.floor(PRO_MONTHLY * 0.1));
-    expect(nearly.outOf).toBe(PRO_MONTHLY);
-    expect(nearly.detail).toMatch(/running low/i);
+    expect(nearly.detail).toMatch(/top up|move up/i);
   });
 
   it('never shows a negative balance', () => {

@@ -6,7 +6,7 @@ import { MigrationBanner } from '@/components/app/MigrationBanner';
 import { UpgradeDialog } from '@/components/app/UpgradeDialog';
 import { FirstRun } from '@/components/app/FirstRun';
 import { ClaimReferral } from '@/components/app/ClaimReferral';
-import { canAfford, needsUpgrade } from '@/lib/credits';
+import { exhaustedRoute } from '@/lib/credits';
 import { CREDIT_COST } from '@/lib/env';
 import { isBootstrapAdmin, requireUser } from '@/lib/auth';
 import { getKeyStatus } from '@/lib/openai/client';
@@ -31,16 +31,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // warning about something that is not going to happen.
   const isAdmin = Boolean(user.profile?.is_admin) || isBootstrapAdmin(user.email);
 
-  // Nothing left to build with, and a plan is the way out of that. Admins and
-  // anyone on their own OpenAI key are never in this state; neither is a paid
-  // account that has merely reached this month's ceiling, because theirs comes
-  // back and there is nothing to sell them.
-  const outOfCredits = Boolean(
-    keyStatus &&
-      !keyStatus.hasOwnKey &&
-      !canAfford(keyStatus.balance, CREDIT_COST.generation) &&
-      needsUpgrade(keyStatus.balance, CREDIT_COST.generation),
-  );
+  /**
+   * Nothing left to build with, and something to do about it.
+   *
+   * Paid accounts are in this state now. The monthly allowance used to be set
+   * where nobody would meet it, so a paid account that ran out was left alone
+   * — there was nothing to sell it. The allowance is what the subscription
+   * actually pays for now, so meeting it is ordinary, and an account that is
+   * stopped and told nothing has simply found that Lumen broke this afternoon.
+   *
+   * Admins and anyone on their own key are never in this state.
+   */
+  const route =
+    keyStatus && !keyStatus.hasOwnKey
+      ? exhaustedRoute(keyStatus.balance, CREDIT_COST.generation)
+      : 'none';
+  const outOfCredits = route !== 'none';
   const needsConfirming = !user.emailConfirmedAt && !isAdmin;
 
   // The switches, resolved once for the shell. An admin is exempt: the founder
@@ -87,7 +93,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Mounted once, for the whole app. It opens on every screen while the
           free credits are gone, and on any request that comes back 402 or 403
           — a build, an edit, a feature that needs a different plan. */}
-      <UpgradeDialog blocked={outOfCredits} />
+      <UpgradeDialog blocked={outOfCredits} route={route} />
       <ClaimReferral />
       {/* Five cards explaining what the tool is, on the first visit only.
           Mounted beside the upgrade dialog rather than on one page, because

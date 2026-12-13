@@ -144,6 +144,89 @@ export async function setUserAdmin(userId: string, isAdmin: boolean) {
  * Negative amounts are allowed on purpose — a grant made in error has to be
  * reversible, and reversing it should leave the mistake visible.
  */
+/**
+ * The top-ups somebody has asked for and nobody has answered.
+ *
+ * A paid plan stops at the spend its subscription pays for, and "ask for
+ * credits" is one of the two ways past it. A request nobody sees is the same
+ * as no button at all, so it goes on the screen the founder already opens.
+ */
+export async function pendingCreditRequests(): Promise<
+  { id: string; userId: string; email: string; credits: number; note: string | null; createdAt: string }[]
+> {
+  await requireAdmin();
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from('credit_requests')
+    .select('id, user_id, credits, note, created_at, users(email)')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true })
+    .limit(50);
+
+  // A missing table is a migration that has not been run, not an outage: the
+  // rest of the screen is still worth showing.
+  if (isMissingTableError(error)) return [];
+  if (error || !data) return [];
+
+  return data.map((row) => {
+    const joined = row as typeof row & { users?: { email?: string } | null };
+    return {
+      id: row.id,
+      userId: row.user_id,
+      email: joined.users?.email ?? 'unknown',
+      credits: row.credits,
+      note: row.note,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+/**
+ * Answers one, and grants the credits if that is the answer.
+ *
+ * Granting goes through grantCredits so the credit lands as a row with a date
+ * and a reason, like every other grant, rather than as a second way of adding
+ * credits that nothing else knows about.
+ */
+export async function resolveCreditRequest(
+  requestId: string,
+  decision: 'granted' | 'declined',
+): Promise<void> {
+  const actor = await requireAdmin();
+  const supabase = createAdminClient();
+
+  const { data: request } = await supabase
+    .from('credit_requests')
+    .select('id, user_id, credits, status')
+    .eq('id', requestId)
+    .maybeSingle();
+  if (!request) throw new Error('That request is no longer there.');
+  if (request.status !== 'pending') throw new Error('That request has already been answered.');
+
+  /**
+   * Claim it first, then grant.
+   *
+   * The other order loses: two admins pressing Grant at the same moment both
+   * read a pending row, both add the credits, and the second update is a
+   * no-op that hides it. Claiming is one conditional write, and only the
+   * writer that actually changed a row goes on to spend money.
+   */
+  const { data: claimed } = await supabase
+    .from('credit_requests')
+    .update({ status: decision, resolved_at: new Date().toISOString(), resolved_by: actor.id })
+    .eq('id', requestId)
+    .eq('status', 'pending')
+    .select('id');
+
+  if (!claimed || claimed.length === 0) {
+    throw new Error('That request has already been answered.');
+  }
+
+  if (decision === 'granted') {
+    await grantCredits(request.user_id, request.credits, 'Top-up requested by the account');
+  }
+}
+
 export async function grantCredits(userId: string, credits: number, reason?: string) {
   const actor = await requireAdmin();
 
