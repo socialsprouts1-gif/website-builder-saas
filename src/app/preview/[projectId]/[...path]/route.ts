@@ -2,6 +2,14 @@ import type { NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentFiles, getVersionFiles } from '@/lib/generation/storage';
+import {
+  missingStylesheet,
+  pagesWithoutStylesheet,
+  repairStylesheet,
+} from '@/lib/generation/stylesheet-repair';
+import { renderStylesheet } from '@/lib/generation/kit/stylesheet';
+import { normaliseTokens } from '@/lib/generation/kit/tokens';
+import { builtWith } from '@/lib/generation/built-with';
 import { normalizePath } from '@/lib/generation/parser';
 import { EDITOR_BRIDGE } from '@/lib/generation/editor-bridge';
 import { isSupabaseConfigured } from '@/lib/env';
@@ -86,7 +94,7 @@ export async function GET(
   const admin = createAdminClient();
   const { data: project } = await admin
     .from('projects')
-    .select('id, user_id, is_template')
+    .select('id, user_id, is_template, design_system')
     .eq('id', projectId)
     .maybeSingle();
 
@@ -101,7 +109,27 @@ export async function GET(
   }
 
   const versionId = request.nextUrl.searchParams.get('version');
-  const files = versionId ? await getVersionFiles(versionId) : await getCurrentFiles(projectId);
+  const stored = versionId ? await getVersionFiles(versionId) : await getCurrentFiles(projectId);
+
+  /**
+   * A stylesheet, guaranteed.
+   *
+   * A site that has lost styles.css — or a page that has lost the link to it
+   * — renders as Times New Roman and blue underlined links: every word
+   * present, the whole design gone. It reads as the generator having produced
+   * something terrible, and it is one missing file. Rebuilt here from the
+   * project's own tokens and template, so the repair keeps the site's colours
+   * rather than handing it a generic sheet.
+   */
+  const broken = missingStylesheet(stored) || pagesWithoutStylesheet(stored).length > 0;
+  // The template is only looked up when something is actually wrong: it is a
+  // query, and an ordinary preview must not pay for it.
+  const design = broken ? await builtWith(projectId) : null;
+  const files = design
+    ? repairStylesheet(stored, () =>
+        renderStylesheet(normaliseTokens(project.design_system), design.template, design.dimensional),
+      )
+    : stored;
 
   // The owner looking at their own shop. Same renderer as the published site,
   // but the frame here is sandboxed into an opaque origin and sends no cookies

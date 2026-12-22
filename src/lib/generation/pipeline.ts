@@ -7,6 +7,12 @@ import { callWithRetry } from '@/lib/openai/retry';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { GenerationJobRow } from '@/lib/database.types';
 import { StreamingFileParser, mergeFiles } from './parser';
+import {
+  missingStylesheet,
+  pagesWithoutStylesheet,
+  repairStylesheet,
+} from './stylesheet-repair';
+import { builtWith } from './built-with';
 import { missingAssets, placementInstruction, requestedAssets } from './assets';
 import {
   EDIT_SYSTEM,
@@ -914,9 +920,22 @@ async function saveSite(
   const complete = mergeFiles(files, staticSiteFiles(brief));
   if (complete.length === 0) throw new Error('Nothing was written. Try again, or switch model.');
 
+  /**
+   * Never save a site that has no design.
+   *
+   * styles.css carries every rule; a page that does not load it renders as
+   * Times New Roman and blue underlined links, with every word present and
+   * nothing else. That reads as the generator having produced something
+   * terrible rather than as one missing file, so a build that somehow lost it
+   * repairs itself here instead of being written and discovered later.
+   */
+  const dressed = repairStylesheet(complete, () =>
+    renderStylesheet(plan.tokens, template, dimensional),
+  );
+
   const version = await createVersion({
     projectId: input.projectId,
-    files: complete,
+    files: dressed,
     source: input.inputMode === 'screenshot' ? 'screenshot' : 'initial',
     designSystem: plan.tokens as never,
   });
@@ -1101,6 +1120,21 @@ export async function runChatEdit(params: {
       done: true,
     });
   }
+  /**
+   * An edit must not be able to undress the site.
+   *
+   * The editor re-emits whole files, so a model that rewrites index.html and
+   * leaves the stylesheet link out of the head costs the page its entire
+   * design — Times New Roman, blue underlined links, every word still there.
+   * It is one line in a head, and it is put back rather than saved missing.
+   */
+  if (missingStylesheet(merged) || pagesWithoutStylesheet(merged).length > 0) {
+    const { template, dimensional } = await builtWith(params.projectId);
+    merged = repairStylesheet(merged, () =>
+      renderStylesheet(normaliseTokens(project?.design_system ?? null), template, dimensional),
+    );
+  }
+
   const version = await createVersion({
     projectId: params.projectId,
     files: merged,

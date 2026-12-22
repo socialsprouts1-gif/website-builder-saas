@@ -3,6 +3,14 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { isCustomHost } from '@/lib/domains';
 import { env } from '@/lib/env';
 import { getCurrentFiles } from '@/lib/generation/storage';
+import {
+  missingStylesheet,
+  pagesWithoutStylesheet,
+  repairStylesheet,
+} from '@/lib/generation/stylesheet-repair';
+import { renderStylesheet } from '@/lib/generation/kit/stylesheet';
+import { normaliseTokens } from '@/lib/generation/kit/tokens';
+import { builtWith } from '@/lib/generation/built-with';
 import { pendingPage } from '@/lib/generation/kit/placeholder';
 import { absolutise, decorate, loadSiteExtras } from '@/lib/site-extras';
 import { renderRobots, renderSitemap, withSeoHead, type SiteFacts } from '@/lib/seo';
@@ -59,7 +67,7 @@ export async function GET(
   const admin = createAdminClient();
   const { data: project } = await admin
     .from('projects')
-    .select('id, name, description, business_type, published_at, favicon_url')
+    .select('id, name, description, business_type, published_at, favicon_url, design_system')
     .eq('public_slug', slug)
     .not('published_at', 'is', null)
     // Trashing a site takes it off the internet. Leaving it served would make
@@ -99,7 +107,26 @@ export async function GET(
   // No traversal, no absolute paths: only files this project actually has.
   const wanted = requested.replace(/^\/+/, '').replace(/\.\.+/g, '');
 
-  const files = await getCurrentFiles(project.id);
+  const stored = await getCurrentFiles(project.id);
+
+  /**
+   * A stylesheet, guaranteed, on the address a customer was given.
+   *
+   * A site that has lost styles.css — or a page that has lost the link to it
+   * — serves as Times New Roman and blue underlined links: every word there,
+   * the design entirely gone. It is one missing file, and the owner is not
+   * watching their published site at the moment it happens. Rebuilt from the
+   * project's own tokens and template, so the repair keeps its colours.
+   */
+  const broken = missingStylesheet(stored) || pagesWithoutStylesheet(stored).length > 0;
+  // Only looked up when something is wrong: it is a query, and the published
+  // site is the hot path.
+  const design = broken ? await builtWith(project.id) : null;
+  const files = design
+    ? repairStylesheet(stored, () =>
+        renderStylesheet(normaliseTokens(project.design_system), design.template, design.dimensional),
+      )
+    : stored;
 
   // What the shop needs, and where its links point. Read once for the request,
   // whichever of the several shop-shaped answers below it turns out to be.

@@ -8,6 +8,7 @@ import { normaliseTokens } from '@/lib/generation/kit/tokens';
 import { designVariants, variantById } from '@/lib/generation/kit/variants';
 import { withFontLink } from '@/lib/generation/kit/fonts-head';
 import { handleRouteError, jsonError } from '@/lib/api';
+import { builtWith } from '@/lib/generation/built-with';
 
 export const runtime = 'nodejs';
 
@@ -86,7 +87,20 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const files = await getCurrentFiles(id);
     if (files.length === 0) return jsonError('This site has not been built yet.', 409);
 
-    const stylesheet = renderStylesheet(variant.tokens);
+    /**
+     * The look changes the colours and the type. It must not change the site.
+     *
+     * This called renderStylesheet with the tokens alone, which takes the
+     * other two arguments from their defaults — so every look switch quietly
+     * swapped the site's own design template for the default one and, on a 3D
+     * site, dropped every dimensional rule with it. The page kept its words
+     * and lost its design, which is exactly what this route promises cannot
+     * happen.
+     *
+     * The template is not on the project row; it is on the job that built it.
+     */
+    const { template, dimensional } = await builtWith(id);
+    const stylesheet = renderStylesheet(variant.tokens, template, dimensional);
     const next = files.some((file) => file.path === 'styles.css')
       ? files.map((file) => (file.path === 'styles.css' ? { ...file, content: stylesheet } : file))
       : [...files, { path: 'styles.css', content: stylesheet }];
